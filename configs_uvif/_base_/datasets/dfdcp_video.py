@@ -54,7 +54,7 @@ albu_transforms_video = [
     dict(
         type='Compose',
         transforms=albu_transforms,
-        additional_targets={f'image{i}': 'image' for i in range(0, batch_size_image)}
+        additional_targets={f'image{i}': 'image' for i in range(0, 32)}
     )
 ]
 
