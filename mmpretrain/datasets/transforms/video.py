@@ -340,6 +340,9 @@ class VideoSampleFrames(BaseTransform):
             frame_inds += perframe_offsets
 
         frame_inds = frame_inds.reshape((-1, self.clip_len))
+
+        results['masks'] = torch.tensor(frame_inds < total_frames).int()
+
         if self.out_of_bound_opt == 'loop':
             frame_inds = np.mod(frame_inds, total_frames)
         elif self.out_of_bound_opt == 'repeat_last':
@@ -494,7 +497,7 @@ class VideoFaceCrop(BaseTransform):
         return results
 
 
-# NEW: based on mmcv
+
 @TRANSFORMS.register_module()
 class VideoResize(Resize):
     def mmcv_resize_img(self, img, scale) -> None:
@@ -550,7 +553,7 @@ class VideoResize(Resize):
         return results
 
 
-# NEW: based on RandomResize
+
 @TRANSFORMS.register_module()
 class VideoRandomResize(RandomResize):
     """Random resize images & bbox & keypoints.
@@ -643,7 +646,7 @@ class VideoRandomResize(RandomResize):
         self.resize = TRANSFORMS.build({'scale': 0, **self.resize_cfg})
 
 
-# NEW: based on RandomCrop
+
 @TRANSFORMS.register_module()
 class VideoRandomCrop(RandomCrop):
     def transform(self, results: dict) -> dict:
@@ -688,7 +691,7 @@ class VideoRandomCrop(RandomCrop):
         return results
 
 
-# NEW: based on mmcv
+
 @TRANSFORMS.register_module()
 class VideoRandomFlip(RandomFlip):
     def _flip(self, results: dict) -> None:
@@ -1141,6 +1144,10 @@ class PackVideoInputs(BaseTransform):
         # Set default keys
         if 'gt_label' in results:
             data_sample.tasks('video').set_gt_label(results['gt_label'])
+            if results.get('masks') is not None:
+                data_sample.tasks('video').masks = to_tensor(results['masks'])
+            else:
+                data_sample.tasks('video').masks = None
 
         # Set custom algorithm keys
         for key in self.algorithm_keys:
@@ -1151,6 +1158,7 @@ class PackVideoInputs(BaseTransform):
         for key in self.meta_keys:
             if key in results:
                 data_sample.set_field(results[key], key, field_type='metainfo')
+                data_sample.tasks('video').set_field(results[key], key, field_type='metainfo')
 
         packed_results['data_samples'] = data_sample
         return packed_results

@@ -29,6 +29,14 @@ class UnifiedEvaluator(Evaluator):
                         _data_samples[key].append(data_sample.to_dict())
                     else:
                         _data_samples[key].append(data_sample)
+        elif isinstance(data_samples[0], list):
+            _data_samples = []
+            for samples in data_samples:
+                for data_sample in samples:
+                    if isinstance(data_sample, BaseDataElement):
+                        _data_samples.append(data_sample.to_dict())
+                    else:
+                        _data_samples.append(data_sample)
         else:
             _data_samples = []
             for data_sample in data_samples:

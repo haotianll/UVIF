@@ -1,28 +1,30 @@
 _base_ = [
-    '../_base_/datasets/forgerynet_video_image.py',
-    '../_base_/schedules/default_sgd_100k.py',
+    '../_base_/datasets_v2/dfdcp_video_image.py',
+    '../_base_/schedules/default_adamw_20k.py',
     '../_base_/default_runtime.py',
 ]
 
 model = dict(
     type='UnifiedDetector',
     backbone=dict(
-        type='ResNetTSM',
-        depth=101,
-        num_stages=4,
-        out_indices=(3,),
-        style='pytorch',
-        pretrained='torchvision://resnet101',
-        num_segments=32,
-        is_shift=True,
-        shift_div=8,
+        type='SwinTransformerOmni',
+        checkpoint_name='omnivore_swinT',
+        patch_size=(2, 4, 4),
+        embed_dim=96,
+        depths=[2, 2, 6, 2],
+        num_heads=[3, 6, 12, 24],
+        window_size=(8, 7, 7),
+        drop_path_rate=0.2,
+        out_feat_keys=['input', 'all'],
+        with_cp=False,
     ),
     head=dict(
         type='UnifiedHead',
-        in_channels=2048,
+        in_channels=768,
         decoder_dict={
             'video': dict(
                 type='VideoClsHeadWithFrames',
+                transpose=False,
                 num_classes=2,
                 loss_module=dict(type='CrossEntropyLoss', loss_weight=1.0),
             ),
@@ -34,8 +36,10 @@ model = dict(
         },
         auxiliary_dict={
             'pseudo': dict(
-                type='VideoPseudoLabeling',
+                type='VideoPseudoLabelingV2',
+                transpose_feat=True,
                 loss_pseudo_module=dict(type='CrossEntropyLoss', loss_weight=1.0),
+                loss_align_module=dict(type='CrossEntropyLoss', loss_weight=0.5),
             ),
         },
         train_tasks=['video', 'image', 'pseudo'],

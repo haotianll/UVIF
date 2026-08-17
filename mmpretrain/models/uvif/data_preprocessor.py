@@ -2,6 +2,7 @@ import math
 from numbers import Number
 from typing import List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from mmengine.model import BaseDataPreprocessor, stack_batch
@@ -57,7 +58,9 @@ class UnifiedImageDataPreprocessor(BaseDataPreprocessor):
                  to_rgb: bool = False,
                  to_onehot: bool = False,
                  num_classes: Optional[int] = None,
-                 batch_augments: Optional[dict] = None):
+                 batch_augments: Optional[dict] = None,
+                 **kwargs
+                 ):
         super().__init__()
         self.pad_size_divisor = pad_size_divisor
         self.pad_value = pad_value
@@ -228,7 +231,6 @@ class UnifiedVideoDataPreprocessor(BaseDataPreprocessor):
         """
         inputs, data_samples = data['inputs'], data['data_samples']
 
-        # NEW
         if not isinstance(inputs, List) or not isinstance(inputs[0], List):
             # inputs: [Tensor, ]       batch * (frames, channels, height, width)
             inputs = self.preprocess_inputs(inputs)
@@ -242,7 +244,6 @@ class UnifiedVideoDataPreprocessor(BaseDataPreprocessor):
                     view_inputs[v].append(input)
 
             inputs = [self.preprocess_inputs(x) for x in view_inputs]
-        # END NEW
 
         data['inputs'] = inputs
         data['data_samples'] = data_samples
@@ -331,3 +332,76 @@ class UnifiedDataPreprocessor(BaseDataPreprocessor):
             data['data_samples']['video'] = video_data['data_samples']
 
         return data
+
+
+
+@MODELS.register_module()
+class UnifiedDataPreprocessorV2(BaseDataPreprocessor):
+    def __init__(self,
+                 mean: Sequence[Number] = None,
+                 std: Sequence[Number] = None,
+                 to_rgb: bool = False,
+                 format_shape='NCHW',
+                 batch_sizes=None,
+                 **kwargs):
+        super().__init__()
+
+        self.image_preprocessor = UnifiedImageDataPreprocessor(mean=mean, std=std, to_rgb=to_rgb, **kwargs)
+        self.video_preprocessor = UnifiedVideoDataPreprocessor(mean=mean, std=std, to_rgb=to_rgb,
+                                                                 format_shape=format_shape, **kwargs)
+        self.batch_sizes = batch_sizes
+
+    def forward(self, data: dict, training: bool = False) -> dict:
+        if self.training and self.batch_sizes is not None:
+            inputs = [[] for i in range(len(self.batch_sizes))]
+            data_samples = [[] for i in range(len(self.batch_sizes))]
+            data_types = []
+        else:
+            inputs = [[]]
+            data_samples = [[]]
+            data_types = []
+
+        def find_batch_index_np(batch_sizes, i):
+            if batch_sizes is None:
+                return 0
+            boundaries = np.cumsum(batch_sizes)
+            return np.searchsorted(boundaries, i, side='right')
+
+        for i, (x, data_sample) in enumerate(zip(data['inputs'], data['data_samples'])):
+            if self.training:
+                index = find_batch_index_np(self.batch_sizes, i)
+            else:
+                index = 0
+            inputs[index].append(x)
+            data_samples[index].append(data_sample)
+
+        for x in inputs:
+            if isinstance(x, List):
+                if isinstance(x[0], List):
+                    data_shape = x[0][0].shape
+                else:
+                    data_shape = x[0].shape
+            elif isinstance(x, torch.Tensor):
+                data_shape = x.shape
+            else:
+                raise NotImplementedError(type(x))
+            data_types.append('image' if len(data_shape) == 3 else 'video')
+
+        new_data = {'inputs': [], 'data_samples': []}
+
+        for inputs_i, data_samples_i, data_type in zip(inputs, data_samples, data_types):
+            data_i = {'inputs': inputs_i, 'data_samples': data_samples_i}
+
+            if data_type == 'image':
+                data_i = self.image_preprocessor(data_i, training=training)
+            elif data_type == 'video':
+                data_i = self.video_preprocessor(data_i, training=training)
+
+            new_data['inputs'].append(data_i['inputs'])
+            new_data['data_samples'].append(data_i['data_samples'])
+
+        new_data['inputs'] = {
+            'data': new_data['inputs'],
+            'data_types': data_types
+        }
+        return new_data

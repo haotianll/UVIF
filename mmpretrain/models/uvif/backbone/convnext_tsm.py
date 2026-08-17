@@ -378,6 +378,7 @@ class ConvNeXtTSM(ConvNeXt):
                  shift_div=8,
                  shift_place='blockres',
                  is_share=True,
+                 output_all=False,
                  **kwargs):
         super().__init__(**kwargs)
 
@@ -389,6 +390,7 @@ class ConvNeXtTSM(ConvNeXt):
         self.is_share = is_share
 
         self.build_tsm()
+        self.output_all = output_all
 
     def build_tsm(self):
         num_segment_list = [self.num_segments] * 4
@@ -454,19 +456,34 @@ class ConvNeXtTSM(ConvNeXt):
 
     def forward(self, x, **kwargs):
         outs = []
+        if self.output_all:
+            outs.append(x)
         for i, stage in enumerate(self.stages):
             x = self.downsample_layers[i](x)
             x = stage(x, **kwargs)
+            if self.output_all:
+                outs.append(x)
             if i in self.out_indices:
                 norm_layer = getattr(self, f'norm{i}')
                 if self.gap_before_final_norm:
                     gap = x.mean([-2, -1], keepdim=True)
-                    outs.append(norm_layer(gap).flatten(1))
+                    gap = norm_layer(gap).flatten(1)
+                    gap = gap.unsqueeze(-1).unsqueeze(-1)
+                    outs.append(gap)
                 else:
                     outs.append(norm_layer(x))
-
-        # NEW
-        if self.gap_before_final_norm:
-            outs = [x.unsqueeze(-1).unsqueeze(-1) for x in outs]
-        # END NEW
         return tuple(outs)
+
+    def forward_intermediate(self, x, index, **kwargs):
+        for i, stage in enumerate(self.stages):
+            if i < index:
+                continue
+            x = self.downsample_layers[i](x)
+            x = stage(x, with_temporal=False, **kwargs)
+
+        if self.gap_before_final_norm:
+            x = x.mean([-2, -1], keepdim=True)
+            norm_layer = getattr(self, 'norm3')
+            x = norm_layer(x).flatten(1)
+            x = x.unsqueeze(-1).unsqueeze(-1)
+        return x

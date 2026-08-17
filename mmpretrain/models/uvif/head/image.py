@@ -63,7 +63,7 @@ class ImageClsHead(BaseImageHead):
                  in_channels: int,
                  num_classes: int,
                  dropout_ratio: float = 0.,
-                 init_cfg: Optional[dict] = dict(type='Normal', layer='Linear', std=0.01),
+                 init_cfg: dict = dict(type='TruncNormal', layer='Linear', std=0.02),
                  **kwargs):
         super().__init__(init_cfg=init_cfg, **kwargs)
 
@@ -80,16 +80,16 @@ class ImageClsHead(BaseImageHead):
             self.dropout = None
 
         self.gap = GlobalAveragePooling()
-        self.fc = nn.Linear(self.in_channels, self.num_classes)
+        self.fc_cls = nn.Linear(self.in_channels, self.num_classes)
 
     def pre_logits(self, feats: Tuple[torch.Tensor]) -> torch.Tensor:
         return self.gap(feats[-1])
 
-    def forward(self, feats: Tuple[torch.Tensor]) -> torch.Tensor:
+    def forward(self, feats: Tuple[torch.Tensor], **kwargs) -> torch.Tensor:
         pre_logits = self.pre_logits(feats)
 
         if self.dropout is not None:
             pre_logits = self.dropout(pre_logits)
 
-        cls_score = self.fc(pre_logits)
+        cls_score = self.fc_cls(pre_logits)
         return cls_score

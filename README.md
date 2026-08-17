@@ -1,6 +1,8 @@
-# UVIF: Unified Video and Image Representation for Boosted Video Face Forgery Detection
+# UVIF: Learning Unified Video and Image Representation for Video Face Forgery Detection
 
-This repository is the official implementation of paper: [Unified Video and Image Representation for Boosted Video Face Forgery Detection](https://doi.org/10.3233/FAIA240548)
+This repository is the official implementation of the paper: ["Learning Unified Video and Image Representation for Video Face Forgery Detection"](https://arxiv.org/abs/2608.13064).
+
+The implementation of the original ECAI [conference paper](https://doi.org/10.3233/FAIA240548) is available at this [branch](https://github.com/haotianll/UVIF/tree/ecai).
 
 ## Environment
 
@@ -22,12 +24,9 @@ mim install -e .
 
 ## Dataset Preparation
 
-We perform experiments on [ForgeryNet](https://yinanhe.github.io/projects/forgerynet.html#)
-and [DFDC (preview)](https://arxiv.org/abs/1910.08854).
+We perform experiments on [ForgeryNet](https://yinanhe.github.io/projects/forgerynet.html#) and [DFDC (preview)](https://arxiv.org/abs/1910.08854).
 
-We use [RetinaFace](https://github.com/biubug6/Pytorch_Retinaface) to detect face bounding boxes from each video clip
-or static image. The processed json annotations with face regions are available at
-this [link](https://drive.google.com/drive/folders/1ukB8oTH8enmgtcgNtzaqBj7Hdx3xHGq7).
+We use [RetinaFace](https://github.com/biubug6/Pytorch_Retinaface) to detect face bounding boxes from each video clip or static image. The processed json annotations with face regions are available at this [link](https://drive.google.com/drive/folders/1ukB8oTH8enmgtcgNtzaqBj7Hdx3xHGq7).
 
 The dataset directory structure is like this:
 
@@ -55,50 +54,35 @@ data/
 
 ## Training and Evaluation
 
-Taking ForgeryNet as an example:
+Here are some examples:
 
 ### Training
 
 ```shell
-# baseline
-bash tools/dist_train.sh configs_uvif/forgerynet/video_r50_forgerynet.py 2
+# baselines
+bash tools/dist_train.sh configs_uvif/forgerynet/video_swin-t_forgerynet.py 4
+bash tools/dist_train.sh configs_uvif/forgerynet/video_r50_forgerynet.py 4
+bash tools/dist_train.sh configs_uvif/dfdcp/video_swin-t_dfdcp.py 4
 
 # uvif
-bash tools/dist_train.sh configs_uvif/forgerynet/uvif_r50_forgerynet.py 2
+bash tools/dist_train.sh configs_uvif/forgerynet/uvif_swin-t_forgerynet.py 4
+bash tools/dist_train.sh configs_uvif/forgerynet/uvif_r50_forgerynet.py 4
+bash tools/dist_train.sh configs_uvif/dfdcp/uvif_swin-t_dfdcp.py 4
 ```
+
+More configurations can be found [here](configs_uvif).
 
 ### Evaluation
 
 ```shell
 # single gpu
-python test.py configs_uvif/forgerynet/uvif_r50_forgerynet.py pretrained/uvif_r50_forgerynet.pth
+python tools/test.py configs_uvif/forgerynet/uvif_swin-t_forgerynet.py pretrained/uvif_swin-t_forgerynet.pth
 
 # multiple gpu
-bash tools/dist_test.sh configs_uvif/forgerynet/uvif_r50_forgerynet.py pretrained/uvif_r50_forgerynet.pth 2
+bash tools/dist_test.sh configs_uvif/forgerynet/uvif_swin-t_forgerynet.py pretrained/uvif_swin-t_forgerynet.pth 4
 ```
 
-### Results and models
-
-The pretrained weights of the following models are available at
-this [link](https://drive.google.com/drive/folders/1XrutVt4bVFGoMm3kmQvZ0yG3PN5fcGb2).
-
-#### ForgeryNet
-
-| method                | config                         | mAcc  | AUC   |
-| --------------------- | ------------------------------ | ----- | ----- |
-| Baseline - Res50      | video_r50_forgerynet.py        | 80.89 | 88.66 |
-| Baseline - Res101     | video_r101_forgerynet.py       | 81.48 | 88.08 |
-| Baseline - ConvNeXt-T | video_convnext-t_forgerynet.py | 81.56 | 88.43 |
-| UVIF - Res50          | uvif_r50_forgerynet.py         | 85.32 | 93.45 |
-| UVIF - Res101         | uvif_r101_forgerynet.py        | 86.57 | 94.42 |
-| UVIF - ConvNeXt-T     | uvif_convnext-t_forgerynet.py  | 84.94 | 93.35 |
-
-#### DFDC (preview)
-
-| method        | config             | Acc   | AUC   |
-| ------------- | ------------------ | ----- | ----- |
-| UVIF - Res50  | uvif_r50_dfdcp.py  | 83.40 | 93.54 |
-| UVIF - Res101 | uvif_r101_dfdcp.py | 87.00 | 94.95 |
+The pretrained weights are available at this [link](https://drive.google.com/drive/folders/1e617VDS5bi_y3BnUVNpb5ODdxYLZBJ6R).
 
 ## Acknowledgment
 
@@ -115,5 +99,13 @@ If you find this repository useful in your research, please consider citing:
   booktitle={ECAI},
   pages={673-680},
   year={2024},
+}
+
+@misc{liu2026uvif,
+  title={Learning Unified Video and Image Representation for Video Face Forgery Detection}, 
+  author={Haotian Liu and Yang Liu and Guoying Zhao and Xiaobai Li},
+  year={2026},
+  eprint={2608.13064},
+  archivePrefix={arXiv},
 }
 ```

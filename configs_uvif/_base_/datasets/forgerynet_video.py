@@ -13,8 +13,6 @@ data_prefixes = [
 
 batch_size_video = 8
 
-num_gpus = 2
-
 data_preprocessor = dict(
     type='UnifiedDataPreprocessor',
     mean=[123.675, 116.28, 103.53], std=[58.395, 57.12, 57.375], to_rgb=True
@@ -106,7 +104,7 @@ train_dataloader = dict(
 )
 
 val_dataloader = dict(
-    batch_size=batch_size_video * 2,
+    batch_size=batch_size_video,
     num_workers=8,
     dataset=test_dataset_video,
     sampler=dict(type='DefaultSampler', shuffle=False),

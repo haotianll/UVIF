@@ -1,6 +1,6 @@
 _base_ = [
     '../_base_/datasets/forgerynet_video.py',
-    '../_base_/schedules/default_adamw_100k.py',
+    '../_base_/schedules/default_adamw_50k.py',
     '../_base_/default_runtime.py',
 ]
 
@@ -8,8 +8,7 @@ _base_ = [
 pretrained = 'https://download.openmmlab.com/mmclassification/v0/convnext/convnext-tiny_32xb128_in1k_20221207-998cf3e9.pth'
 
 model = dict(
-    type='UnifiedDetector',
-    with_kwargs=False,
+    type='UnifiedDetector2D',
     backbone=dict(
         type='ConvNeXtTSM',
         arch='tiny',
@@ -23,11 +22,12 @@ model = dict(
         ),
     ),
     head=dict(
-        type='UnifiedHead',
+        type='UnifiedHead2D',
         in_channels=768,
         decoder_dict={
             'video': dict(
                 type='VideoClsHead',
+                transpose=True,
                 num_classes=2,
                 loss_module=dict(type='CrossEntropyLoss', loss_weight=1.0),
             ),

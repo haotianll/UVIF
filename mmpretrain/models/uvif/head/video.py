@@ -1,10 +1,10 @@
 import copy
-import inspect
-from abc import ABCMeta, abstractmethod
+from abc import abstractmethod
 from typing import Optional
 
 import torch
 import torch.nn.functional as F
+from mmcv.cnn import build_norm_layer
 from mmengine.model import BaseModule
 from mmengine.model.weight_init import normal_init
 from torch import Tensor, nn
@@ -12,48 +12,9 @@ from torch import Tensor, nn
 from mmpretrain.registry import MODELS
 
 
-def get_str_type(module) -> str:
-    """Return the string type name of module.
-
-    Args:
-        module (str | ModuleType | FunctionType):
-            The target module class
-
-    Returns:
-        Class name of the module
-    """
-    if isinstance(module, str):
-        str_type = module
-    elif inspect.isclass(module) or inspect.isfunction(module):
-        str_type = module.__name__
-    else:
-        return None
-
-    return str_type
-
-
-class AvgConsensus(nn.Module):
-    """Average consensus module.
-
-    Args:
-        dim (int): Decide which dim consensus function to apply.
-            Defaults to 1.
-    """
-
-    def __init__(self, dim: int = 1) -> None:
-        super().__init__()
-        self.dim = dim
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Defines the computation performed at every call."""
-        return x.mean(dim=self.dim, keepdim=True)
-
-
-class BaseVideoHead(BaseModule, metaclass=ABCMeta):
-
+class BaseVideoHead(BaseModule):
     def __init__(self,
                  loss_module: dict = dict(type='CrossEntropyLoss', loss_weight=1.0),
-                 average_clips: str = 'prob',
                  init_cfg: Optional[dict] = None):
         super().__init__(init_cfg=init_cfg)
 
@@ -61,11 +22,8 @@ class BaseVideoHead(BaseModule, metaclass=ABCMeta):
             loss_module = MODELS.build(loss_module)
         self.loss_module = loss_module
 
-        self.average_clips = average_clips
-        self.num_segs = None
-
     @abstractmethod
-    def forward(self, inputs):
+    def forward(self, inputs, data_samples=None):
         pass
 
     def loss(self, cls_score, data_samples=None, target=None, task_name=None, **kwargs):
@@ -78,16 +36,22 @@ class BaseVideoHead(BaseModule, metaclass=ABCMeta):
             else:
                 target = torch.cat([i.tasks(task_name).gt_label for i in data_samples])
 
+        # compute loss
         losses = dict()
         loss = self.loss_module(cls_score, target, avg_factor=cls_score.size(0), **kwargs)
         losses[f'loss_{task_name}'] = loss
         return losses
 
-    def predict(self, pred, data_samples, task_name=None, **kwargs):
+    def predict(self, pred, data_samples, task_name=None):
+        """Post-process the output of head."""
 
-        num_segs = pred.shape[0] // len(data_samples) if self.num_segs is None else self.num_segs
-        pred_scores = self.average_clip(pred, num_segs=num_segs)
-        pred_labels = pred_scores.argmax(dim=1, keepdim=True).detach()
+        if pred.ndim == 3:  # NEW: for video multiple clips
+            pred_scores = F.softmax(pred, dim=2)
+            pred_scores = pred_scores.mean(dim=1).squeeze(1)
+            pred_labels = pred_scores.argmax(dim=1, keepdim=True).detach()
+        else:
+            pred_scores = F.softmax(pred, dim=1)
+            pred_labels = pred_scores.argmax(dim=1, keepdim=True).detach()
 
         for data_sample, score, label in zip(data_samples, pred_scores, pred_labels):
             sub_data_sample = data_sample.tasks(task_name)
@@ -95,96 +59,105 @@ class BaseVideoHead(BaseModule, metaclass=ABCMeta):
 
         return data_samples
 
-    def average_clip(self,
-                     cls_scores: torch.Tensor,
-                     num_segs: int = 1) -> torch.Tensor:
-
-        if self.average_clips not in ['score', 'prob', None]:
-            raise ValueError(f'{self.average_clips} is not supported. '
-                             f'Currently supported ones are ["score", "prob", None]')
-
-        batch_size = cls_scores.shape[0]
-        cls_scores = cls_scores.view((batch_size // num_segs, num_segs) + cls_scores.shape[1:])
-
-        if self.average_clips is None:
-            return cls_scores
-        elif self.average_clips == 'prob':
-            cls_scores = F.softmax(cls_scores, dim=2).mean(dim=1)
-        elif self.average_clips == 'score':
-            cls_scores = cls_scores.mean(dim=1)
-
-        return cls_scores
-
 
 @MODELS.register_module()
 class VideoClsHead(BaseVideoHead):
     def __init__(self,
-                 in_channels,
-                 num_classes,
-                 spatial_type: str = 'avg',
-                 consensus: dict = dict(type='AvgConsensus', dim=1),
-                 dropout_ratio: float = 0.0,
-                 is_shift: bool = True,
-                 temporal_pool: bool = False,
-                 init_cfg=None,
-                 **kwargs) -> None:
+                 num_classes: int,
+                 in_channels: int,
+                 fc_norm=False,
+                 dropout_ratio=0.,
+                 norm_cfg=dict(type='LN', eps=1e-6),
+                 init_cfg: dict = dict(type='TruncNormal', layer='Linear', std=0.02),
+                 window_size=32,
+                 transpose=False,  # for 2D backbone
+                 **kwargs):
         super().__init__(init_cfg=init_cfg, **kwargs)
-
         self.in_channels = in_channels
         self.num_classes = num_classes
 
-        self.spatial_type = spatial_type
-        self.dropout_ratio = dropout_ratio
+        if self.num_classes <= 0:
+            raise ValueError(
+                f'num_classes={num_classes} must be a positive integer')
 
-        self.is_shift = is_shift
-        self.temporal_pool = temporal_pool
-
-        consensus_ = consensus.copy()
-        consensus_type = consensus_.pop('type')
-        if get_str_type(consensus_type) == 'AvgConsensus':
-            self.consensus = AvgConsensus(**consensus_)
+        if fc_norm:
+            self.fc_norm = build_norm_layer(norm_cfg, in_channels)[1]
         else:
-            self.consensus = None
+            self.fc_norm = nn.Identity()
 
-        if self.dropout_ratio != 0:
-            self.dropout = nn.Dropout(p=self.dropout_ratio)
+        if dropout_ratio != 0.:
+            self.dropout = nn.Dropout(p=dropout_ratio)
         else:
-            self.dropout = None
+            self.dropout = nn.Identity()
 
         self.fc_cls = nn.Linear(self.in_channels, self.num_classes)
 
-        if self.spatial_type == 'avg':
-            self.avg_pool = nn.AdaptiveAvgPool2d(1)
+        self.window_size = window_size
+        self.transpose = transpose
+
+    def forward_multiple_clips(self, feats, data_samples=None):
+        if self.transpose:
+            raise NotImplementedError()
+
+        feats = feats.mean(dim=(4, 5))  # B,N,C,T,H,W -> B,N,C,T
+
+        if data_samples is None:
+            print('masks is not found in data_samples')
+            masks = torch.ones(1, self.window_size).int()
         else:
-            self.avg_pool = None
+            masks = torch.stack([i.tasks('video').masks for i in data_samples])  # B, N, T
 
-    def init_weights(self) -> None:
-        normal_init(self.fc_cls, std=0.001)
+        B, N = feats.shape[:2]
+        feats = feats.reshape(B * N, *feats.shape[2:])
+        masks = masks.reshape(B * N, *masks.shape[2:])
 
-    def forward(self, x: Tensor, **kwargs) -> Tensor:
-        if isinstance(x, tuple):
-            x = x[-1]
+        window_size = masks.shape[-1] if self.window_size is None else self.window_size
+        if feats.shape[2] != window_size:
+            feats = F.interpolate(feats, size=window_size, mode='linear', align_corners=False)
 
-        num_segs = x.shape[1]
-        x = x.view((-1,) + x.shape[2:])
+        valid_counts = masks.sum(dim=1).clamp(min=1).unsqueeze(-1)
+        feats = feats * masks.unsqueeze(1)
+        feats = feats.sum(dim=2) / valid_counts
 
-        if self.avg_pool is not None:
-            x = self.avg_pool(x)
+        pre_logits = self.fc_norm(feats)
+        pre_logits = self.dropout(pre_logits)
+        cls_score = self.fc_cls(pre_logits)
 
-        x = torch.flatten(x, 1)
+        cls_score = cls_score.reshape(B, N, -1)
+        return cls_score
 
-        if self.dropout is not None:
-            x = self.dropout(x)
+    def forward(self, feats, data_samples=None) -> torch.Tensor:
+        if isinstance(feats, dict):
+            feats = feats['video']
 
-        cls_score = self.fc_cls(x)
+        if isinstance(feats, (tuple, list)):
+            feats = feats[-1]
 
-        if self.is_shift and self.temporal_pool:
-            cls_score = cls_score.view((-1, num_segs // 2) + cls_score.size()[1:])
+        if feats.ndim == 6:
+            return self.forward_multiple_clips(feats, data_samples)
+
+        feats = feats.mean(dim=(3, 4))
+
+        if self.transpose:
+            feats = feats.transpose(1, 2)  # B, T, C -> B, C, T  for 2D backbone
+
+        if data_samples is None:
+            masks = torch.ones(1, self.window_size).int()
         else:
-            cls_score = cls_score.view((-1, num_segs) + cls_score.size()[1:])
+            masks = torch.vstack([i.tasks('video').masks for i in data_samples])
 
-        cls_score = self.consensus(cls_score)
-        return cls_score.squeeze(1)
+        window_size = masks.shape[1] if self.window_size is None else self.window_size
+        if feats.shape[2] != window_size:
+            feats = F.interpolate(feats, size=window_size, mode='linear', align_corners=False)
+
+        valid_counts = masks.sum(dim=1).clamp(min=1).unsqueeze(-1)
+        feats = feats * masks.unsqueeze(1)
+        feats = feats.sum(dim=2) / valid_counts
+
+        pre_logits = self.fc_norm(feats)
+        pre_logits = self.dropout(pre_logits)
+        cls_score = self.fc_cls(pre_logits)
+        return cls_score
 
 
 @MODELS.register_module()
@@ -208,16 +181,16 @@ class VideoClsHeadWithFrames(VideoClsHead):
         normal_init(self.fc_cls_frame, std=0.001)
 
     def forward_frame(self, x: Tensor, **kwargs) -> Tensor:
-        if isinstance(x, tuple):
+        if isinstance(x, (tuple, list)):
             x = x[-1]
 
         if len(x.shape) == 5:
-            x = x.flatten(0, 1)
+            x = x.flatten(0, 1)  # B, T, C, H, W -> B*T, C, H, W
 
         if self.avg_pool_frame is not None:
-            x = self.avg_pool_frame(x)
+            x = self.avg_pool_frame(x)  # B*T, C, 1, 1
 
-        x = torch.flatten(x, 1)
+        x = torch.flatten(x, 1)  # B*T, C
 
         if self.dropout_frame is not None:
             x = self.dropout_frame(x)

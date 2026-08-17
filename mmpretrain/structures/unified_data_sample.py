@@ -143,6 +143,19 @@ class ClsDataSample(BaseDataElement):
         return repr_
 
 
+    @property
+    def masks(self):
+        return getattr(self, '_masks', None)
+
+    @masks.setter
+    def masks(self, value):
+        self.set_field(value, '_masks')
+
+    @masks.deleter
+    def masks(self):
+        del self._masks
+
+
 class UnifiedDataSample(BaseDataElement):
     def __init__(self,
                  data_type='image',
@@ -163,3 +176,16 @@ class UnifiedDataSample(BaseDataElement):
 
     def tasks(self, task_name):
         return getattr(self, task_name)
+
+    def training_tasks(self):
+        tasks = []
+
+        if self.data_type == 'image':
+            if 'gt_label' in self.tasks('image'):
+                tasks.append('image')
+
+        if self.data_type == 'video':
+            if 'gt_label' in self.tasks('video'):
+                tasks.append('video')
+
+        return tasks

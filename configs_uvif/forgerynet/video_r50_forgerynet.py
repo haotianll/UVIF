@@ -1,12 +1,11 @@
 _base_ = [
     '../_base_/datasets/forgerynet_video.py',
-    '../_base_/schedules/default_sgd_100k.py',
+    '../_base_/schedules/default_sgd_50k.py',
     '../_base_/default_runtime.py',
 ]
 
 model = dict(
-    type='UnifiedDetector',
-    with_kwargs=False,
+    type='UnifiedDetector2D',
     backbone=dict(
         type='ResNetTSM',
         depth=50,
@@ -19,11 +18,12 @@ model = dict(
         shift_div=8,
     ),
     head=dict(
-        type='UnifiedHead',
+        type='UnifiedHead2D',
         in_channels=2048,
         decoder_dict={
             'video': dict(
                 type='VideoClsHead',
+                transpose=True,
                 num_classes=2,
                 loss_module=dict(type='CrossEntropyLoss', loss_weight=1.0),
             ),

@@ -124,6 +124,7 @@ class ResNetTSM(ResNet):
                  pretrained=None,
                  pretrained_3d=None,
                  is_share=True,
+                 output_all=False,
                  **kwargs):
 
         super().__init__(depth=depth, **kwargs)
@@ -139,6 +140,7 @@ class ResNetTSM(ResNet):
         self.pretrained_3d = pretrained_3d
 
         self.build_tsm()
+        self.output_all = output_all
 
     def make_res_layer(self, **kwargs):
         return ResLayer(**kwargs)
@@ -252,6 +254,10 @@ class ResNetTSM(ResNet):
             raise NotImplementedError
 
     def forward(self, x, **kwargs):
+        outs = []
+        if self.output_all:
+            outs.append(x)
+
         if self.deep_stem:
             x = self.stem(x)
         else:
@@ -259,10 +265,28 @@ class ResNetTSM(ResNet):
             x = self.norm1(x)
             x = self.relu(x)
         x = self.maxpool(x)
-        outs = []
+
         for i, layer_name in enumerate(self.res_layers):
             res_layer = getattr(self, layer_name)
             x = res_layer(x, **kwargs)
-            if i in self.out_indices:
+            if i in self.out_indices or self.output_all:
                 outs.append(x)
         return tuple(outs)
+
+    def forward_intermediate(self, x, index, **kwargs):
+        if not isinstance(x, torch.Tensor):
+            raise TypeError()
+
+        if index == 0:
+            if self.deep_stem:
+                x = self.stem(x)
+            else:
+                x = self.conv1(x)
+                x = self.norm1(x)
+                x = self.relu(x)
+            x = self.maxpool(x)
+
+        for i, layer_name in enumerate(self.res_layers[index:]):
+            res_layer = getattr(self, layer_name)
+            x = res_layer(x, with_temporal=False, **kwargs)
+        return x
